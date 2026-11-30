@@ -1,0 +1,44 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "extended-srgb:0.10588,0.41961,0.60392,1.00000",
+      "extended-srgb:0.04706,0.10196,0.23529,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": true,
+          "image-name": "CaptureFrame.png",
+          "name": "截图取景框",
+          "position": {
+            "scale": 1.14,
+            "translation-in-points": [0, 0]
+          }
+        }
+      ],
+      "specular": true
+    },
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "Controller.png",
+          "name": "游戏手柄",
+          "position": {
+            "scale": 1.2,
+            "translation-in-points": [0, 0]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": ["macOS"]
+  }
+}
