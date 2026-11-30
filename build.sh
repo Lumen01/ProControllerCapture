@@ -17,5 +17,5 @@ xcrun actool --compile "$contents_path/Resources" \
 install -m 755 "$bin_dir/ProControllerCapture" "$contents_path/MacOS/ProControllerCapture"
 install -m 644 Info.plist "$contents_path/Info.plist"
 /usr/libexec/PlistBuddy -c "Merge \"$icon_info\"" "$contents_path/Info.plist"
-codesign --force --sign 'Apple Development' "$app_path"
+codesign --force --sign "${CODE_SIGN_IDENTITY:-Apple Development}" "$app_path"
 printf '%s\n' "$app_path"

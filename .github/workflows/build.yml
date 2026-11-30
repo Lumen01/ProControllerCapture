@@ -1,0 +1,32 @@
+name: 构建 macOS 应用
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: 构建并签名
+        env:
+          CODE_SIGN_IDENTITY: '-'
+        run: ./build.sh
+      - name: 生成应用压缩包
+        run: |
+          codesign --verify --strict 'dist/手柄截图.app'
+          ditto -c -k --keepParent 'dist/手柄截图.app' dist/ProControllerCapture-macOS-arm64.zip
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ProControllerCapture-macOS-arm64
+          path: dist/ProControllerCapture-macOS-arm64.zip
+          if-no-files-found: error
+          compression-level: 0
