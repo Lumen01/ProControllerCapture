@@ -3,7 +3,6 @@ import Observation
 
 private enum CaptureTab: Hashable {
     case settings
-    case updates
     case about
 }
 
@@ -49,11 +48,8 @@ private struct CaptureWindow: View {
             Tab("设置", systemImage: "gearshape", value: .settings) {
                 CaptureSettingsView(model: model)
             }
-            Tab("更新", systemImage: "arrow.clockwise", value: .updates) {
-                SoftwareUpdateSettings(updates: appDelegate.updates)
-            }
             Tab("关于", systemImage: "info.circle", value: .about) {
-                CaptureAboutView()
+                CaptureAboutView(updates: appDelegate.updates)
             }
         }
         .frame(width: 560)
@@ -276,12 +272,16 @@ private struct SoftwareUpdateSettings: View {
     @Bindable var updates: UpdateModel
 
     var body: some View {
-        Form {
-            Section {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 16) {
                 Toggle("自动检查更新", isOn: $updates.automaticallyChecks)
+                    .toggleStyle(.checkbox)
+                Spacer()
                 Button("检查更新") { Task { await updates.check() } }
                     .disabled(updates.status.isChecking)
+            }
 
+            Group {
                 switch updates.status {
                 case .idle:
                     EmptyView()
@@ -301,13 +301,13 @@ private struct SoftwareUpdateSettings: View {
                         .foregroundStyle(.red)
                 }
             }
+            .font(.callout)
         }
-        .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
 private struct CaptureAboutView: View {
+    let updates: UpdateModel
     private let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
 
     var body: some View {
@@ -326,6 +326,12 @@ private struct CaptureAboutView: View {
             Text("使用 Switch Pro 手柄的截图键截取 Mac 显示器画面。")
                 .multilineTextAlignment(.center)
                 .padding(.top, 4)
+            VStack(spacing: 12) {
+                Divider()
+                SoftwareUpdateSettings(updates: updates)
+            }
+            .frame(maxWidth: 360)
+            .padding(.top, 6)
         }
         .padding(24)
         .frame(maxWidth: .infinity)
