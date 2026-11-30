@@ -46,7 +46,7 @@ private struct CaptureWindow: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             Tab("设置", systemImage: "gearshape", value: .settings) {
-                CaptureSettingsView(model: model)
+                CaptureSettingsView(model: model, updates: appDelegate.updates)
             }
             Tab("关于", systemImage: "info.circle", value: .about) {
                 CaptureAboutView()
@@ -73,7 +73,12 @@ private struct CaptureWindow: View {
 
 @MainActor
 private final class CaptureAppDelegate: NSObject, NSApplicationDelegate {
+    let updates = UpdateModel()
     private var statusItem: NSStatusItem?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        updates.scheduleAutomaticChecks()
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
@@ -179,6 +184,7 @@ private struct CaptureDestinationPicker: View {
 
 private struct CaptureSettingsView: View {
     @Bindable var model: CaptureModel
+    let updates: UpdateModel
 
     var body: some View {
         let status = ControllerStatus(connected: model.controllerCount > 0)
@@ -257,9 +263,42 @@ private struct CaptureSettingsView: View {
                     }
                 }
             }
+
+            SoftwareUpdateSettings(updates: updates)
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct SoftwareUpdateSettings: View {
+    @Bindable var updates: UpdateModel
+
+    var body: some View {
+        Section("软件更新") {
+            Toggle("自动检查更新", isOn: $updates.automaticallyChecks)
+            Button("检查更新") { Task { await updates.check() } }
+                .disabled(updates.status.isChecking)
+
+            switch updates.status {
+            case .idle:
+                EmptyView()
+            case .checking:
+                ProgressView("正在检查更新…")
+                    .controlSize(.small)
+            case .noRelease:
+                Text("当前仓库尚无正式发布版本。")
+                    .foregroundStyle(.secondary)
+            case .upToDate:
+                Text("当前已是最新版本。")
+                    .foregroundStyle(.secondary)
+            case .available(let version, let url):
+                Link("发现新版本 \(version)，查看发布详情", destination: url)
+            case .failed(let message):
+                Label(message, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.red)
+            }
+        }
     }
 }
 
