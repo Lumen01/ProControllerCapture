@@ -1,0 +1,9 @@
+# SwiftPM build and app packaging output
+/.build/
+/dist/
+
+# Local macOS and Xcode files
+.DS_Store
+/DerivedData/
+xcuserdata/
+/.swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
