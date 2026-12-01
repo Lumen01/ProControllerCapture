@@ -327,14 +327,10 @@ private struct CaptureAboutView: View {
                 .multilineTextAlignment(.center)
                 .padding(.top, 4)
             Link(destination: UpdateModel.releasesURL) {
-                HStack(spacing: 4) {
-                    Text("GitHub 发布页")
-                    Image(systemName: "arrow.up.right")
-                        .font(.caption)
-                        .accessibilityHidden(true)
-                }
+                Label("GitHub", systemImage: "link")
             }
             .font(.callout)
+            .foregroundStyle(.blue)
             VStack(spacing: 12) {
                 Divider()
                 SoftwareUpdateSettings(updates: updates)
