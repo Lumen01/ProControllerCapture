@@ -22,6 +22,17 @@
 
 向 `main` 分支推送后，GitHub Actions 会自动构建 Apple 芯片版 macOS 应用。构建完成后可在对应的运行记录中下载应用压缩包。此构建采用临时签名。
 
+## 发布版本
+
+将 `Info.plist` 中的程序版本变更提交到 `main` 后，创建并推送同版本的 Git 标签。以 1.0.0 为例。
+
+```bash
+git tag -a v1.0.0 -m "手柄截图 1.0.0"
+git push origin v1.0.0
+```
+
+GitHub Actions 会构建与标签对应的版本，并将应用压缩包上传到 GitHub 发布页。发布包采用临时签名，尚未通过 Apple 公证。
+
 ## 使用方法
 
 1. 将 Switch Pro 手柄连接到 Mac，并打开「手柄截图」。

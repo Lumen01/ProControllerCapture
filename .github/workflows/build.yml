@@ -1,8 +1,9 @@
-name: 构建 macOS 应用
+name: 构建和发布 macOS 应用
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -12,21 +13,71 @@ jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 20
+    outputs:
+      archive: ${{ steps.package.outputs.archive }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: 核对发布版本
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ || "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo '发布标签须使用 v主版本.次版本.修订版本 格式，并与 Info.plist 中的版本一致。'
+            exit 1
+          fi
       - name: 构建并签名
         env:
           CODE_SIGN_IDENTITY: '-'
         run: ./build.sh
       - name: 生成应用压缩包
+        id: package
         run: |
+          archive=ProControllerCapture-macOS-arm64.zip
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            archive="ProControllerCapture-${GITHUB_REF_NAME#v}-macOS-arm64.zip"
+          fi
           codesign --verify --strict 'dist/手柄截图.app'
-          ditto -c -k --keepParent 'dist/手柄截图.app' dist/ProControllerCapture-macOS-arm64.zip
+          ditto -c -k --sequesterRsrc --keepParent 'dist/手柄截图.app' "dist/$archive"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: ProControllerCapture-macOS-arm64
-          path: dist/ProControllerCapture-macOS-arm64.zip
+          path: dist/${{ steps.package.outputs.archive }}
           if-no-files-found: error
           compression-level: 0
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ProControllerCapture-macOS-arm64
+      - name: 发布 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ needs.build.outputs.archive }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if release=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets 2>/dev/null); then
+            if [[ "$(jq -r .isDraft <<< "$release")" == true ]]; then
+              gh release upload "$tag" "$ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
+              gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
+            elif ! jq -e --arg asset "$ARCHIVE" 'any(.assets[]; .name == $asset)' <<< "$release" >/dev/null; then
+              gh release upload "$tag" "$ARCHIVE" --repo "$GITHUB_REPOSITORY"
+            fi
+          else
+            cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
+          适用于运行 macOS 26.0 或更高版本的 Apple 芯片 Mac。
+
+          解压后，将「手柄截图.app」移到「应用程序」文件夹。此版本采用临时签名，尚未通过 Apple 公证。
+          EOF
+            gh release create "$tag" "$ARCHIVE" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "手柄截图 ${tag#v}" --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
