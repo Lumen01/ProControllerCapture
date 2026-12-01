@@ -3,6 +3,8 @@ import Observation
 
 @MainActor @Observable
 final class UpdateModel {
+    static let releasesURL = URL(string: "https://github.com/Lumen01/ProControllerCapture/releases")!
+
     enum Status {
         case idle
         case checking
@@ -48,24 +50,42 @@ final class UpdateModel {
         guard !status.isChecking else { return }
         status = .checking
         do {
-            guard let tag = try await latestReleaseTag() else {
+            guard let release = try await latestRelease() else {
                 status = .noRelease
                 return
             }
             guard let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                   let installedVersion = UpdateVersion(installed),
-                  let latestVersion = UpdateVersion(tag) else { throw UpdateCheckError.invalidVersion }
+                  let latestVersion = UpdateVersion(release.tag) else { throw UpdateCheckError.invalidVersion }
 
             if latestVersion > installedVersion {
-                let releaseURL = URL(string: "https://github.com/Lumen01/ProControllerCapture/releases/tag/")!
-                    .appending(path: tag)
-                status = .available(tag, releaseURL)
+                status = .available(release.tag, release.url)
             } else {
                 status = .upToDate
             }
         } catch {
-            status = .failed(error.localizedDescription)
+            status = .failed((error as? UpdateCheckError)?.errorDescription ?? "无法连接 GitHub 发布页，请稍后重试。")
         }
+    }
+
+    private func latestRelease() async throws -> (tag: String, url: URL)? {
+        var request = URLRequest(url: Self.releasesURL.appending(path: "latest"),
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        request.httpMethod = "HEAD"
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, let url = http.url else {
+            throw UpdateCheckError.requestFailed
+        }
+
+        if http.statusCode == 404 { return nil }
+        guard http.statusCode == 200, url.host == Self.releasesURL.host else {
+            throw UpdateCheckError.requestFailed
+        }
+        if url.path == Self.releasesURL.path { return nil }
+        guard url.path.hasPrefix(Self.releasesURL.path + "/tag/") else {
+            throw UpdateCheckError.requestFailed
+        }
+        return (url.lastPathComponent, url)
     }
 }
 
@@ -86,42 +106,13 @@ struct UpdateVersion: Comparable {
 }
 
 private enum UpdateCheckError: LocalizedError {
-    case missingCLI
     case requestFailed
     case invalidVersion
 
     var errorDescription: String? {
         switch self {
-        case .missingCLI: "请先安装 GitHub CLI 并登录有仓库访问权限的账户。"
-        case .requestFailed: "无法读取更新信息。请检查网络及 GitHub CLI 的登录状态。"
+        case .requestFailed: "无法读取 GitHub 发布信息，请稍后重试。"
         case .invalidVersion: "无法比较当前版本与发布版本。"
         }
     }
-}
-
-@concurrent private func latestReleaseTag() async throws -> String? {
-    let process = Process()
-    process.executableURL = URL(filePath: "/usr/bin/env")
-    process.arguments = ["gh", "api", "--hostname", "github.com", "graphql", "-f",
-                         #"query=query { repository(owner: "Lumen01", name: "ProControllerCapture") { latestRelease { tagName } } }"#,
-                         "--jq", ".data.repository.latestRelease.tagName // empty"]
-    var environment = ProcessInfo.processInfo.environment
-    environment["PATH"] = [environment["PATH"] ?? "/usr/bin:/bin", "/opt/homebrew/bin", "/usr/local/bin"]
-        .joined(separator: ":")
-    environment["GH_PROMPT_DISABLED"] = "1"
-    environment["GH_NO_UPDATE_NOTIFIER"] = "1"
-    process.environment = environment
-
-    let output = Pipe()
-    process.standardInput = FileHandle.nullDevice
-    process.standardOutput = output
-    process.standardError = FileHandle.nullDevice
-    try process.run()
-    let data = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-
-    if process.terminationStatus == 127 { throw UpdateCheckError.missingCLI }
-    guard process.terminationStatus == 0 else { throw UpdateCheckError.requestFailed }
-    let tag = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-    return tag.isEmpty ? nil : tag
 }

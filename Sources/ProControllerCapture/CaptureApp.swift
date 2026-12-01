@@ -269,6 +269,7 @@ private struct CaptureSettingsView: View {
 }
 
 private struct SoftwareUpdateSettings: View {
+    @Environment(\.openURL) private var openURL
     @Bindable var updates: UpdateModel
 
     var body: some View {
@@ -277,8 +278,10 @@ private struct SoftwareUpdateSettings: View {
                 Toggle("自动检查更新", isOn: $updates.automaticallyChecks)
                     .toggleStyle(.checkbox)
                 Spacer()
-                Button("检查更新") { Task { await updates.check() } }
-                    .disabled(updates.status.isChecking)
+                Button("检查更新") {
+                    openURL(UpdateModel.releasesURL)
+                    Task { await updates.check() }
+                }
             }
 
             Group {
