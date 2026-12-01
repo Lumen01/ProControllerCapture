@@ -269,7 +269,6 @@ private struct CaptureSettingsView: View {
 }
 
 private struct SoftwareUpdateSettings: View {
-    @Environment(\.openURL) private var openURL
     @Bindable var updates: UpdateModel
 
     var body: some View {
@@ -278,10 +277,8 @@ private struct SoftwareUpdateSettings: View {
                 Toggle("自动检查更新", isOn: $updates.automaticallyChecks)
                     .toggleStyle(.checkbox)
                 Spacer()
-                Button("检查更新") {
-                    openURL(UpdateModel.releasesURL)
-                    Task { await updates.check() }
-                }
+                Button("检查更新") { Task { await updates.check() } }
+                    .disabled(updates.status.isChecking)
             }
 
             Group {
@@ -329,6 +326,15 @@ private struct CaptureAboutView: View {
             Text("使用 Switch Pro 手柄的截图键截取 Mac 显示器画面。")
                 .multilineTextAlignment(.center)
                 .padding(.top, 4)
+            Link(destination: UpdateModel.releasesURL) {
+                HStack(spacing: 4) {
+                    Text("GitHub 发布页")
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption)
+                        .accessibilityHidden(true)
+                }
+            }
+            .font(.callout)
             VStack(spacing: 12) {
                 Divider()
                 SoftwareUpdateSettings(updates: updates)
