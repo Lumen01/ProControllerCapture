@@ -173,7 +173,7 @@ private struct CaptureMenu: View {
         }
         Button(action: model.selectDirectory) { Label("选择保存目录…", systemImage: "folder") }
         Menu {
-            Button(action: model.openDirectory) { Label("目录", systemImage: "folder") }
+            Button(action: model.openDirectory) { Label("截图目录", systemImage: "folder") }
             Button { show(.clipboard) } label: { Label("剪贴板", systemImage: "clipboard") }
         } label: {
             Label("打开", systemImage: "folder.fill")
