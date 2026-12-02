@@ -32,21 +32,19 @@ struct CaptureApp: App {
     @NSApplicationDelegateAdaptor(CaptureAppDelegate.self) private var appDelegate
     @State private var model = CaptureModel()
     @State private var selectedTab: CaptureTab = .settings
-    @State private var clipboardContent: ClipboardContent = .empty
 
     var body: some Scene {
         Window("手柄截图", id: "settings") {
-            CaptureWindow(model: model, selectedTab: $selectedTab, clipboardContent: $clipboardContent, appDelegate: appDelegate)
+            CaptureWindow(model: model, selectedTab: $selectedTab, appDelegate: appDelegate)
         }
         .defaultLaunchBehavior(.presented)
         .windowResizability(.contentSize)
 
-        Window("剪贴板", id: "clipboard") {
-            ClipboardPreview(content: clipboardContent)
+        Window("剪贴板截图", id: "clipboard") {
+            ClipboardHistoryView(model: model)
                 .onAppear { NSApp.setActivationPolicy(.regular) }
-                .onDisappear { clipboardContent = .empty }
         }
-        .defaultSize(width: 640, height: 480)
+        .defaultSize(width: 760, height: 510)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
         .commandsRemoved()
@@ -57,7 +55,6 @@ private struct CaptureWindow: View {
     @Environment(\.openWindow) private var openWindow
     let model: CaptureModel
     @Binding var selectedTab: CaptureTab
-    @Binding var clipboardContent: ClipboardContent
     let appDelegate: CaptureAppDelegate
 
     var body: some View {
@@ -73,14 +70,13 @@ private struct CaptureWindow: View {
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             NSApp.setActivationPolicy(.regular)
-            appDelegate.installMenu(model: model) { [selection = $selectedTab, clipboard = $clipboardContent, openWindow] target in
+            appDelegate.installMenu(model: model) { [selection = $selectedTab, openWindow] target in
                 let windowID: String
                 switch target {
                 case .main(let tab):
                     selection.wrappedValue = tab
                     windowID = "settings"
                 case .clipboard:
-                    clipboard.wrappedValue = ClipboardContent(pasteboard: .general)
                     windowID = "clipboard"
                 }
                 openWindow(id: windowID)

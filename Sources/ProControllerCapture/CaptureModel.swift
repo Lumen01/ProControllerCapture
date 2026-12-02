@@ -27,6 +27,7 @@ final class CaptureModel {
     private(set) var controllerCount = 0
     private(set) var hasScreenPermission = CGPreflightScreenCaptureAccess()
     private(set) var result: CaptureResult?
+    private(set) var clipboardScreenshots: [ClipboardScreenshot] = []
 
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var observers = Set<AnyCancellable>()
@@ -140,8 +141,9 @@ final class CaptureModel {
             return
         }
 
+        let capturedAt = Date.now
         let destination = captureDestination
-        let target = destination.savesToFile ? directory.appending(path: "截图 \(dateFormat.format(.now)).png") : nil
+        let target = destination.savesToFile ? directory.appending(path: "截图 \(dateFormat.format(capturedAt)).png") : nil
         do {
             let displays = NSScreen.screens.compactMap { screen in
                 let identifier = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
@@ -154,7 +156,14 @@ final class CaptureModel {
                 throw CaptureError.noDisplay
             }
             let png = try await capturePNG(in: bounds)
-            result = await saveCapture(png, to: target, copyingTo: destination.copiesToClipboard ? .general : nil)
+            let saved = await saveCapture(png, to: target, copyingTo: destination.copiesToClipboard ? .general : nil)
+            result = saved
+            if saved.copiedToClipboard {
+                clipboardScreenshots.insert(ClipboardScreenshot(capturedAt: capturedAt, png: png), at: 0)
+                if clipboardScreenshots.count > 30 {
+                    clipboardScreenshots.removeLast()
+                }
+            }
         } catch {
             result = CaptureResult(errors: [error.localizedDescription])
         }
@@ -236,13 +245,18 @@ func saveCapture(_ png: Data, to target: URL?, copyingTo pasteboard: NSPasteboar
         }
     }
     if let pasteboard {
-        pasteboard.clearContents()
-        result.copiedToClipboard = pasteboard.setData(png, forType: .png)
+        result.copiedToClipboard = copyCapturePNG(png, to: pasteboard)
         if !result.copiedToClipboard {
             result.errors.append("无法将截图复制到剪贴板。")
         }
     }
     return result
+}
+
+@MainActor
+func copyCapturePNG(_ png: Data, to pasteboard: NSPasteboard) -> Bool {
+    pasteboard.clearContents()
+    return pasteboard.setData(png, forType: .png)
 }
 
 @concurrent private func writeCapture(_ png: Data, to target: URL) async throws {
