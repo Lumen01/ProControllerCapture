@@ -6,6 +6,11 @@ private enum CaptureTab: Hashable {
     case about
 }
 
+private enum CaptureMenuWindow {
+    case main(CaptureTab)
+    case clipboard
+}
+
 private struct ControllerStatus {
     let connected: Bool
 
@@ -27,13 +32,24 @@ struct CaptureApp: App {
     @NSApplicationDelegateAdaptor(CaptureAppDelegate.self) private var appDelegate
     @State private var model = CaptureModel()
     @State private var selectedTab: CaptureTab = .settings
+    @State private var clipboardContent: ClipboardContent = .empty
 
     var body: some Scene {
         Window("手柄截图", id: "settings") {
-            CaptureWindow(model: model, selectedTab: $selectedTab, appDelegate: appDelegate)
+            CaptureWindow(model: model, selectedTab: $selectedTab, clipboardContent: $clipboardContent, appDelegate: appDelegate)
         }
         .defaultLaunchBehavior(.presented)
         .windowResizability(.contentSize)
+
+        Window("剪贴板", id: "clipboard") {
+            ClipboardPreview(content: clipboardContent)
+                .onAppear { NSApp.setActivationPolicy(.regular) }
+                .onDisappear { clipboardContent = .empty }
+        }
+        .defaultSize(width: 640, height: 480)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
     }
 }
 
@@ -41,6 +57,7 @@ private struct CaptureWindow: View {
     @Environment(\.openWindow) private var openWindow
     let model: CaptureModel
     @Binding var selectedTab: CaptureTab
+    @Binding var clipboardContent: ClipboardContent
     let appDelegate: CaptureAppDelegate
 
     var body: some View {
@@ -56,12 +73,20 @@ private struct CaptureWindow: View {
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             NSApp.setActivationPolicy(.regular)
-            appDelegate.installMenu(model: model) { [selection = $selectedTab, openWindow] tab in
-                selection.wrappedValue = tab
-                openWindow(id: "settings")
+            appDelegate.installMenu(model: model) { [selection = $selectedTab, clipboard = $clipboardContent, openWindow] target in
+                let windowID: String
+                switch target {
+                case .main(let tab):
+                    selection.wrappedValue = tab
+                    windowID = "settings"
+                case .clipboard:
+                    clipboard.wrappedValue = ClipboardContent(pasteboard: .general)
+                    windowID = "clipboard"
+                }
+                openWindow(id: windowID)
                 Task { @MainActor in
                     NSApp.activate()
-                    if let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "settings" }) {
+                    if let window = NSApp.windows.first(where: { $0.identifier?.rawValue == windowID }) {
                         window.level = .floating
                         window.makeKeyAndOrderFront(nil)
                         window.orderFrontRegardless()
@@ -86,7 +111,7 @@ private final class CaptureAppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    func installMenu(model: CaptureModel, show: @escaping (CaptureTab) -> Void) {
+    func installMenu(model: CaptureModel, show: @escaping (CaptureMenuWindow) -> Void) {
         guard statusItem == nil else { return }
 
         let menu = NSHostingMenu(rootView: CaptureMenu(model: model, show: show).labelStyle(.titleAndIcon))
@@ -113,7 +138,7 @@ private final class CaptureAppDelegate: NSObject, NSApplicationDelegate {
 
 private struct CaptureMenu: View {
     @Bindable var model: CaptureModel
-    let show: (CaptureTab) -> Void
+    let show: (CaptureMenuWindow) -> Void
 
     var body: some View {
         let status = ControllerStatus(connected: model.controllerCount > 0)
@@ -147,7 +172,12 @@ private struct CaptureMenu: View {
             Label("保存方式", systemImage: "square.and.arrow.down")
         }
         Button(action: model.selectDirectory) { Label("选择保存目录…", systemImage: "folder") }
-        Button(action: model.openDirectory) { Label("打开目录", systemImage: "folder.fill") }
+        Menu {
+            Button(action: model.openDirectory) { Label("目录", systemImage: "folder") }
+            Button { show(.clipboard) } label: { Label("剪贴板", systemImage: "clipboard") }
+        } label: {
+            Label("打开", systemImage: "folder.fill")
+        }
 
         if !model.hasScreenPermission {
             Divider()
@@ -155,8 +185,8 @@ private struct CaptureMenu: View {
         }
 
         Divider()
-        Button { show(.settings) } label: { Label("设置", systemImage: "gearshape") }
-        Button { show(.about) } label: { Label("关于", systemImage: "info.circle") }
+        Button { show(.main(.settings)) } label: { Label("设置", systemImage: "gearshape") }
+        Button { show(.main(.about)) } label: { Label("关于", systemImage: "info.circle") }
         Button { NSApp.terminate(nil) } label: { Label("退出", systemImage: "power") }
             .keyboardShortcut("q")
     }
