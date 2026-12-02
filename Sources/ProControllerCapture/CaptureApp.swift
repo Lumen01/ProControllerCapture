@@ -55,6 +55,7 @@ private struct CaptureWindow: View {
         .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
+            NSApp.setActivationPolicy(.regular)
             appDelegate.installMenu(model: model) { [selection = $selectedTab, openWindow] tab in
                 selection.wrappedValue = tab
                 openWindow(id: "settings")
@@ -80,7 +81,10 @@ private final class CaptureAppDelegate: NSObject, NSApplicationDelegate {
         updates.scheduleAutomaticChecks()
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        sender.setActivationPolicy(.accessory)
+        return false
+    }
 
     func installMenu(model: CaptureModel, show: @escaping (CaptureTab) -> Void) {
         guard statusItem == nil else { return }
