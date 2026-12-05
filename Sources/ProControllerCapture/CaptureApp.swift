@@ -300,7 +300,7 @@ private struct CaptureSettingsView: View {
                     RecordingStatusText(model: model)
                 } label: {
                     Text("手柄录屏")
-                    Text("快速连按两次截图键开始录屏，录屏时单按截图键结束。视频以 MP4 保存到保存目录，不含声音。")
+                    Text("快速连按两次截图键开始录屏，录屏时单按截图键结束。视频连同系统声音以 MP4 保存到保存目录，不录制麦克风。")
                 }
             }
 

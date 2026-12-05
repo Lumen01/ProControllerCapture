@@ -155,6 +155,9 @@ final class ScreenRecordingSession {
         let configuration = SCStreamConfiguration()
         configuration.width = pixelSize.width
         configuration.height = pixelSize.height
+        // System audio (not the microphone). Screen Recording permission covers it.
+        configuration.capturesAudio = true
+        configuration.excludesCurrentProcessAudio = true
 
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let track = Track(stream: SCStream(filter: filter, configuration: configuration, delegate: nil), url: url)
