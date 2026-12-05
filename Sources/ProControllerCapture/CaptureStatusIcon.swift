@@ -1,7 +1,7 @@
 import AppKit
 
 enum CaptureStatusIcon {
-    static func image(captureEnabled: Bool) -> NSImage {
+    static func image(captureEnabled: Bool, recording: Bool) -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
 
@@ -21,16 +21,19 @@ enum CaptureStatusIcon {
             context.addPath(frame)
             context.strokePath()
 
-            drawController(in: context)
-
-            if !captureEnabled {
-                let slash = [CGPoint(x: 4.75, y: 4.25), CGPoint(x: 13.25, y: 13.75)]
-                context.setBlendMode(.clear)
-                context.setLineWidth(3)
-                context.strokeLineSegments(between: slash)
-                context.setBlendMode(.normal)
-                context.setLineWidth(1.35)
-                context.strokeLineSegments(between: slash)
+            if recording {
+                context.fillEllipse(in: CGRect(x: 5.5, y: 5.5, width: 7, height: 7))
+            } else {
+                drawController(in: context)
+                if !captureEnabled {
+                    let slash = [CGPoint(x: 4.75, y: 4.25), CGPoint(x: 13.25, y: 13.75)]
+                    context.setBlendMode(.clear)
+                    context.setLineWidth(3)
+                    context.strokeLineSegments(between: slash)
+                    context.setBlendMode(.normal)
+                    context.setLineWidth(1.35)
+                    context.strokeLineSegments(between: slash)
+                }
             }
 
             context.endTransparencyLayer()

@@ -97,6 +97,7 @@ private struct CaptureWindow: View {
 private final class CaptureAppDelegate: NSObject, NSApplicationDelegate {
     let updates = UpdateModel()
     private var statusItem: NSStatusItem?
+    private var model: CaptureModel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         updates.scheduleAutomaticChecks()
@@ -107,8 +108,19 @@ private final class CaptureAppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model, model.isRecording else { return .terminateNow }
+        // Let the recording file finish writing first.
+        Task { @MainActor in
+            await model.stopRecording()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func installMenu(model: CaptureModel, show: @escaping (CaptureMenuWindow) -> Void) {
         guard statusItem == nil else { return }
+        self.model = model
 
         let menu = NSHostingMenu(rootView: CaptureMenu(model: model, show: show).labelStyle(.titleAndIcon))
         menu.showsStateColumn = false
@@ -121,9 +133,10 @@ private final class CaptureAppDelegate: NSObject, NSApplicationDelegate {
     private func updateStatusIcon(model: CaptureModel) {
         withObservationTracking {
             let captureEnabled = model.captureEnabled
-            let description = captureEnabled ? "手柄截图已启用" : "手柄截图已停用"
+            let recording = model.isRecording
+            let description: String = recording ? "正在录屏" : captureEnabled ? "手柄截图已启用" : "手柄截图已停用"
             let button = statusItem?.button
-            button?.image = CaptureStatusIcon.image(captureEnabled: captureEnabled)
+            button?.image = CaptureStatusIcon.image(captureEnabled: captureEnabled, recording: recording)
             button?.toolTip = description
             button?.setAccessibilityLabel(description)
         } onChange: { [weak self] in
@@ -154,6 +167,12 @@ private struct CaptureMenu: View {
                   systemImage: model.captureEnabled ? "pause.circle" : "camera.viewfinder")
         }
         Menu {
+            Button(action: model.openDirectory) { Label("保存目录", systemImage: "folder") }
+            Button { show(.clipboard) } label: { Label("剪贴板", systemImage: "clipboard") }
+        } label: {
+            Label("打开", systemImage: "folder.fill")
+        }
+        Menu {
             CaptureScopePicker(selection: $model.captureScope)
                 .pickerStyle(.inline)
                 .labelsHidden()
@@ -168,11 +187,20 @@ private struct CaptureMenu: View {
             Label("保存方式", systemImage: "square.and.arrow.down")
         }
         Button(action: model.selectDirectory) { Label("选择保存目录…", systemImage: "folder") }
-        Menu {
-            Button(action: model.openDirectory) { Label("截图目录", systemImage: "folder") }
-            Button { show(.clipboard) } label: { Label("剪贴板", systemImage: "clipboard") }
-        } label: {
-            Label("打开", systemImage: "folder.fill")
+
+        if model.isRecording {
+            Divider()
+            Label {
+                Text("正在录屏")
+            } icon: {
+                Image(systemName: "record.circle")
+                    .foregroundStyle(.red)
+            }
+            Button {
+                Task { await model.stopRecording() }
+            } label: {
+                Label("结束录屏并保存", systemImage: "stop.circle")
+            }
         }
 
         if !model.hasScreenPermission {
@@ -253,7 +281,7 @@ private struct CaptureSettingsView: View {
                     .pickerStyle(.menu)
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("截图目录")
+                        Text("保存目录")
                         Text(model.directory.path)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -264,6 +292,15 @@ private struct CaptureSettingsView: View {
                     Spacer(minLength: 0)
                     Button("选择目录…", action: model.selectDirectory)
                     Button("打开目录", action: model.openDirectory)
+                }
+            }
+
+            Section("录屏") {
+                LabeledContent {
+                    RecordingStatusText(model: model)
+                } label: {
+                    Text("手柄录屏")
+                    Text("快速连按两次截图键开始录屏，录屏时单按截图键结束。视频以 MP4 保存到保存目录，不含声音。")
                 }
             }
 
@@ -280,21 +317,58 @@ private struct CaptureSettingsView: View {
 
             if let result = model.result {
                 Section("上次截图") {
-                    if let name = result.fileName {
-                        LabeledContent("已保存", value: name)
-                    }
-                    if result.copiedToClipboard {
-                        Text("已复制到剪贴板。")
-                    }
-                    ForEach(result.errors, id: \.self) { message in
-                        Label(message, systemImage: "exclamationmark.circle")
-                            .foregroundStyle(.red)
-                    }
+                    CaptureResultRows(result: result)
+                }
+            }
+
+            if let result = model.recordingResult {
+                Section("上次录屏") {
+                    CaptureResultRows(result: result)
                 }
             }
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct RecordingStatusText: View {
+    let model: CaptureModel
+
+    var body: some View {
+        if !model.isRecording {
+            Text("未在录屏")
+                .foregroundStyle(.secondary)
+        } else if let startedAt = model.recordingStartedAt {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let elapsed = Duration.seconds(context.date.timeIntervalSince(startedAt))
+                Text("正在录屏 " + elapsed.formatted(.time(pattern: .minuteSecond)))
+                    .foregroundStyle(.red)
+            }
+        } else {
+            Text("正在开始…")
+                .foregroundStyle(.red)
+        }
+    }
+}
+
+private struct CaptureResultRows: View {
+    let result: CaptureResult
+
+    var body: some View {
+        ForEach(result.fileNames, id: \.self) { name in
+            LabeledContent("已保存", value: name)
+        }
+        if let duration = result.duration {
+            LabeledContent("时长", value: duration.formatted(.time(pattern: .minuteSecond)))
+        }
+        if result.copiedToClipboard {
+            Text("已复制到剪贴板。")
+        }
+        ForEach(result.errors, id: \.self) { message in
+            Label(message, systemImage: "exclamationmark.circle")
+                .foregroundStyle(.red)
+        }
     }
 }
 

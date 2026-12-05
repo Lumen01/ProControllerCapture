@@ -8,9 +8,15 @@ import UniformTypeIdentifiers
 
 @MainActor @Observable
 final class CaptureModel {
+    /// A second press within this window after the first one turns the press into a double press.
+    static let doublePressInterval = Duration.milliseconds(300)
+
     var captureEnabled: Bool {
         didSet {
             defaults.set(captureEnabled, forKey: "captureEnabled")
+            if !captureEnabled, recording != nil {
+                Task { await stopRecording() }
+            }
             refreshControllers()
         }
     }
@@ -27,7 +33,12 @@ final class CaptureModel {
     private(set) var controllerCount = 0
     private(set) var hasScreenPermission = CGPreflightScreenCaptureAccess()
     private(set) var result: CaptureResult?
+    private(set) var isRecording = false
+    private(set) var recordingStartedAt: Date?
+    private(set) var recordingResult: CaptureResult?
     private(set) var clipboardScreenshots: [ClipboardScreenshot] = []
+    @ObservationIgnored private var recording: ScreenRecordingSession?
+    @ObservationIgnored private var pendingScreenshot: (id: UUID, task: Task<Void, Never>)?
 
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var observers = Set<AnyCancellable>()
@@ -94,7 +105,7 @@ final class CaptureModel {
 
         NSApp.activate()
         let alert = NSAlert()
-        alert.messageText = "无法打开截图目录"
+        alert.messageText = "无法打开保存目录"
         alert.informativeText = message
         alert.runModal()
     }
@@ -123,9 +134,7 @@ final class CaptureModel {
             if captureEnabled {
                 button.pressedChangedHandler = { [weak self] _, _, pressed in
                     guard pressed else { return }
-                    Task { @MainActor [weak self] in
-                        await self?.capture()
-                    }
+                    Task { @MainActor [weak self] in self?.handleCaptureButton() }
                 }
             } else {
                 button.pressedChangedHandler = nil
@@ -133,7 +142,42 @@ final class CaptureModel {
         }
     }
 
-    private func capture() async {
+    /// A single press takes a screenshot, a double press starts a recording,
+    /// and a press during a recording ends it and saves the file.
+    private func handleCaptureButton() {
+        guard captureEnabled else { return }
+
+        if recording != nil {
+            Task { await stopRecording() }
+        } else if let pending = pendingScreenshot {
+            pending.task.cancel()
+            pendingScreenshot = nil
+            startRecording()
+        } else {
+            let id = UUID()
+            pendingScreenshot = (id, Task { [weak self] in
+                await self?.capture(deadline: .now + Self.doublePressInterval)
+                if self?.pendingScreenshot?.id == id { self?.pendingScreenshot = nil }
+            })
+        }
+    }
+
+    private var displays: [CaptureDisplay] {
+        NSScreen.screens.compactMap { screen in
+            let identifier = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            return identifier.map { CaptureDisplay(id: CGDirectDisplayID($0.uint32Value), bounds: CGDisplayBounds($0.uint32Value)) }
+        }
+    }
+
+    /// The area to capture right now, following the capture scope.
+    private func captureBounds(of displays: [CGRect]) -> CGRect? {
+        let needsWindow = captureScope == .activeDisplay && displays.count > 1
+        let frontWindow = needsWindow ? frontWindowBounds() : nil
+        let pointer = needsWindow ? CGEvent(source: nil)?.location : nil
+        return captureScope.bounds(displays: displays, frontWindow: frontWindow, pointer: pointer)
+    }
+
+    private func capture(deadline: ContinuousClock.Instant) async {
         guard captureEnabled else { return }
         refreshPermission()
         guard hasScreenPermission else {
@@ -145,17 +189,12 @@ final class CaptureModel {
         let destination = captureDestination
         let target = destination.savesToFile ? directory.appending(path: "截图 \(dateFormat.format(capturedAt)).png") : nil
         do {
-            let displays = NSScreen.screens.compactMap { screen in
-                let identifier = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-                return identifier.map { CGDisplayBounds($0.uint32Value) }
-            }
-            let needsWindow = captureScope == .activeDisplay && displays.count > 1
-            let frontWindow = needsWindow ? frontWindowBounds() : nil
-            let pointer = needsWindow ? CGEvent(source: nil)?.location : nil
-            guard let bounds = captureScope.bounds(displays: displays, frontWindow: frontWindow, pointer: pointer) else {
-                throw CaptureError.noDisplay
-            }
+            let displays = displays.map(\.bounds)
+            guard let bounds = captureBounds(of: displays) else { throw CaptureError.noDisplay }
             let png = try await capturePNG(in: bounds)
+            // The picture is taken at once. Only saving waits, so that a quick second press
+            // can still turn this press into a double press instead of a screenshot.
+            try await Task.sleep(until: deadline, clock: .continuous)
             let saved = await saveCapture(png, to: target, copyingTo: destination.copiesToClipboard ? .general : nil)
             result = saved
             if saved.copiedToClipboard {
@@ -164,9 +203,67 @@ final class CaptureModel {
                     clipboardScreenshots.removeLast()
                 }
             }
+        } catch is CancellationError {
+            // The press became a double press.
         } catch {
             result = CaptureResult(errors: [error.localizedDescription])
         }
+    }
+
+    private func startRecording() {
+        guard recording == nil else { return }
+        refreshPermission()
+        guard hasScreenPermission else {
+            recordingResult = CaptureResult(errors: ["请先在系统设置中允许本应用录制屏幕。"])
+            return
+        }
+
+        let all = displays
+        let bounds = captureBounds(of: all.map(\.bounds))
+        let selected = captureScope == .allDisplays ? all : all.filter { $0.bounds == bounds }
+        guard !selected.isEmpty else {
+            recordingResult = CaptureResult(errors: [CaptureError.noDisplay.localizedDescription])
+            return
+        }
+
+        let name = "录屏 \(dateFormat.format(.now))"
+        let urls = selected.count == 1
+            ? [directory.appending(path: "\(name).mp4")]
+            : selected.indices.map { directory.appending(path: "\(name) 显示器 \($0 + 1).mp4") }
+
+        let session = ScreenRecordingSession()
+        recording = session
+        isRecording = true
+        session.start(displays: selected, outputURLs: urls)
+
+        Task { [weak self] in
+            await session.startTask?.value
+            guard let self, recording === session else { return }
+            if session.startError == nil {
+                recordingStartedAt = session.startedAt
+            } else {
+                await stopRecording()
+            }
+        }
+    }
+
+    func stopRecording() async {
+        guard let session = recording else { return }
+        recording = nil
+        isRecording = false
+        let startedAt = recordingStartedAt
+        recordingStartedAt = nil
+
+        let outcome = await session.stop()
+        guard session.startError == nil else {
+            recordingResult = CaptureResult(errors: ["无法开始录屏。\(session.startError?.localizedDescription ?? "")"])
+            return
+        }
+        recordingResult = CaptureResult(
+            fileNames: outcome.files.map(\.lastPathComponent),
+            duration: startedAt.map { Duration.seconds(Date.now.timeIntervalSince($0)) },
+            errors: outcome.errors
+        )
     }
 
     private func frontWindowBounds() -> CGRect? {
@@ -204,7 +301,8 @@ enum CaptureDestination: String, CaseIterable {
 }
 
 struct CaptureResult {
-    var fileName: String?
+    var fileNames: [String] = []
+    var duration: Duration?
     var copiedToClipboard = false
     var errors: [String] = []
 }
@@ -239,7 +337,7 @@ func saveCapture(_ png: Data, to target: URL?, copyingTo pasteboard: NSPasteboar
     if let target {
         do {
             try await writeCapture(png, to: target)
-            result.fileName = target.lastPathComponent
+            result.fileNames = [target.lastPathComponent]
         } catch {
             result.errors.append("无法保存截图文件。\(error.localizedDescription)")
         }
