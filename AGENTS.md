@@ -51,7 +51,8 @@ Sources/ProControllerCapture/
 ## 实现要点
 
 - **按键判定**（`CaptureModel.handleCaptureButton`）：单按后在 0.3 秒（`doublePressInterval`）内再按一次视为双击。第一次按下时立即取图，只把保存推迟到截止时间，这样截图内容不延迟；第二次按下时取消这次截图并开始录屏。录屏中按下即结束。
-- **录屏**（`ScreenRecordingSession`）：每台显示器一路 `SCStream` 加 `SCRecordingOutput`，由系统直接写出 H.264 MP4。不录声音。
+- **录屏**（`ScreenRecordingSession`）：每台显示器一路 `SCStream` 加 `SCRecordingOutput`，由系统直接写出 H.264 MP4。`capturesAudio` 打开，录入系统声音（48 kHz 立体声），不录麦克风；系统声音是全局的，所以多显示器时每个文件带相同的声音。录屏期间应用自己不发声音（`excludesCurrentProcessAudio`）。
+- 录屏音频的验证方法：录屏时用 `afplay` 循环播一个系统提示音（必须是别的进程，当前进程的声音会被排除），录完后用 `AVAssetReader` 解码音轨算峰值；峰值大于 0 说明声音确实录进去了。
 - `SCRecordingOutput` 的 `delegate` 是弱引用，中转对象必须自己持有，否则结束回调永远不会到来。
 - 视频编码保持 H.264。实测 HEVC 体积没有稳定优势，因为 `SCRecordingOutputConfiguration` 不开放码率设置；而且 HEVC 兼容性更差。
 - 退出应用或停用手柄截图时，先结束录屏再继续，否则文件不完整。入口在 `CaptureAppDelegate.applicationShouldTerminate`。
@@ -67,7 +68,7 @@ Sources/ProControllerCapture/
   - 新增功能 → 次版本加 1，修订号归零
   - 不兼容的改动 → 主版本加 1，其余归零
 - `CFBundleVersion` 是构建号，每次升版本时加 1，只增不减。历史上从 3 起步（1.0.2 的构建号是 5），不要去「修正」已发布的值。
-- 已有标签：`v1.0.0`、`v1.0.1`、`v1.0.2`。当前源码版本：`1.1.0`（构建号 6）。
+- 已有标签：`v1.0.0`、`v1.0.1`、`v1.0.2`、`v1.1.0`。当前源码版本：`1.2.0`（构建号 7）。
 
 ## 发布流程
 
@@ -76,8 +77,8 @@ Sources/ProControllerCapture/
 3. 用户确认后创建并推送标签，标签必须与 `Info.plist` 的版本完全一致，CI 会校验：
 
    ```bash
-   git tag -a v1.1.0 -m "手柄截图 1.1.0"
-   git push origin v1.1.0
+   git tag -a v1.2.0 -m "手柄截图 1.2.0"
+   git push origin v1.2.0
    ```
 
 4. 推送标签会触发 GitHub Actions，把 `ProControllerCapture-<版本>-macOS-arm64.zip` 发到 GitHub 发布页。应用内的「检查更新」读的就是这个发布页。
