@@ -2,6 +2,9 @@
 /.build/
 /dist/
 
+# Agent working notes
+/.workbuddy/
+
 # Local macOS and Xcode files
 .DS_Store
 /DerivedData/
