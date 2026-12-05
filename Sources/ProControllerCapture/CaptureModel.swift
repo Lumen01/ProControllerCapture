@@ -29,6 +29,10 @@ final class CaptureModel {
         didSet { defaults.set(captureScope.rawValue, forKey: "captureScope") }
     }
 
+    var recordingCodec: RecordingCodec {
+        didSet { defaults.set(recordingCodec.rawValue, forKey: "recordingCodec") }
+    }
+
     private(set) var directory: URL
     private(set) var controllerCount = 0
     private(set) var hasScreenPermission = CGPreflightScreenCaptureAccess()
@@ -54,6 +58,7 @@ final class CaptureModel {
         captureDestination = defaults.string(forKey: "captureDestination")
             .flatMap(CaptureDestination.init(rawValue:)) ?? .file
         captureScope = defaults.string(forKey: "captureScope").flatMap(CaptureScope.init(rawValue:)) ?? .activeDisplay
+        recordingCodec = defaults.string(forKey: "recordingCodec").flatMap(RecordingCodec.init(rawValue:)) ?? .hevc
         let defaultDirectory = URL.picturesDirectory.appending(path: "手柄截图", directoryHint: .isDirectory)
         directory = defaults.string(forKey: "directory").map {
             URL(filePath: $0, directoryHint: .isDirectory)
@@ -234,7 +239,7 @@ final class CaptureModel {
         let session = ScreenRecordingSession()
         recording = session
         isRecording = true
-        session.start(displays: selected, outputURLs: urls)
+        session.start(displays: selected, outputURLs: urls, codec: recordingCodec)
 
         Task { [weak self] in
             await session.startTask?.value

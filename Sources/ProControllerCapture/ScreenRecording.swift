@@ -1,9 +1,37 @@
 import AppKit
+import AVFoundation
 import ScreenCaptureKit
 
 struct CaptureDisplay {
     let id: CGDirectDisplayID
     let bounds: CGRect
+}
+
+/// Video codec for screen recordings. HEVC is the default; H.264 is there for devices that cannot play HEVC.
+enum RecordingCodec: String, CaseIterable {
+    case hevc
+    case h264
+
+    var title: String {
+        switch self {
+        case .hevc: "H.265"
+        case .h264: "H.264"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .hevc: "压缩效率更高。部分 Windows 电脑和聊天软件可能无法直接播放。"
+        case .h264: "在多数设备上都能直接播放。"
+        }
+    }
+
+    var videoCodecType: AVVideoCodecType {
+        switch self {
+        case .hevc: .hevc
+        case .h264: .h264
+        }
+    }
 }
 
 /// One screen recording. Each display is written to its own file.
@@ -90,9 +118,9 @@ final class ScreenRecordingSession {
     private(set) var startTask: Task<Void, Never>?
     private var tracks: [Track] = []
 
-    func start(displays: [CaptureDisplay], outputURLs: [URL]) {
+    func start(displays: [CaptureDisplay], outputURLs: [URL], codec: RecordingCodec) {
         guard startTask == nil else { return }
-        startTask = Task { await performStart(displays: displays, outputURLs: outputURLs) }
+        startTask = Task { await performStart(displays: displays, outputURLs: outputURLs, codec: codec) }
     }
 
     /// Stops every stream and waits until the files are written.
@@ -128,7 +156,7 @@ final class ScreenRecordingSession {
         return outcome
     }
 
-    private func performStart(displays: [CaptureDisplay], outputURLs: [URL]) async {
+    private func performStart(displays: [CaptureDisplay], outputURLs: [URL], codec: RecordingCodec) async {
         var started: [Track] = []
         defer { tracks = started }
 
@@ -138,7 +166,7 @@ final class ScreenRecordingSession {
                 guard let target = available.first(where: { $0.displayID == display.id }) else {
                     throw RecordingError.noDisplay
                 }
-                let track = try makeTrack(for: target, pixelSize: pixelSize(of: display), at: url)
+                let track = try makeTrack(for: target, pixelSize: pixelSize(of: display), at: url, codec: codec)
                 started.append(track)
                 try await track.stream.startCapture()
                 track.isRunning = true
@@ -149,7 +177,9 @@ final class ScreenRecordingSession {
         }
     }
 
-    private func makeTrack(for display: SCDisplay, pixelSize: (width: Int, height: Int), at url: URL) throws -> Track {
+    private func makeTrack(
+        for display: SCDisplay, pixelSize: (width: Int, height: Int), at url: URL, codec: RecordingCodec
+    ) throws -> Track {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
 
         let configuration = SCStreamConfiguration()
@@ -164,6 +194,9 @@ final class ScreenRecordingSession {
 
         let outputConfiguration = SCRecordingOutputConfiguration()
         outputConfiguration.outputURL = url
+        // Fall back to H.264 if this Mac cannot encode the chosen codec.
+        outputConfiguration.videoCodecType = outputConfiguration.availableVideoCodecTypes.contains(codec.videoCodecType)
+            ? codec.videoCodecType : .h264
         let relay = RecordingRelay { [weak track] event in
             Task { @MainActor in track?.report(event) }
         }
